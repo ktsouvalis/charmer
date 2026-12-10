@@ -148,24 +148,46 @@ def write_agents_to_config(config_path: Path, agents: list[dict]):
 
 
 # ------------------------------------------------------------ remote helpers
+def get_token_command(cfg, body: str) -> str:
+    """The curl that asks Pangolin for a Newt token, run on the Pangolin host.
+
+    get-token lives on Pangolin's external API (port 3000, only exposed
+    through Traefik); loopback 3001 is the internal API and answers 404 for
+    it (seen on 1.28.3). So go through Traefik on the host itself, pinned to
+    127.0.0.1 with --resolve: the same URL the connector uses, without
+    depending on DNS or a hairpin NAT. -k because this checks credentials,
+    not the certificate (self_signed sites have no trusted one).
+    """
+    host = cfg.dashboard_host
+    port = 80 if cfg.public_scheme == "http" else 443
+    url = f"{cfg.public_scheme}://{host}/api/v1/auth/newt/get-token"
+    return ("curl -sk -o /dev/null -w '%{http_code}' --max-time 10 -X POST "
+            f"--resolve {shlex.quote(f'{host}:{port}:127.0.0.1')} {shlex.quote(url)} "
+            "-H 'Content-Type: application/json' -H 'X-CSRF-Token: x-csrf-protection' "
+            f"-d {shlex.quote(body)}")
+
+
+def credentials_verdict(code: str) -> bool | None:
+    """True = accepted (200). False = Pangolin looked the newt up and said no
+    (400 wrong id/secret, 401). Anything else, a 404 for a missing route
+    included, is None: couldn't tell, never a reason to re-mint."""
+    code = code.strip()
+    if code == "200":
+        return True
+    if code in ("400", "401"):
+        return False
+    return None
+
+
 def check_credentials(ctx: PhaseContext, newt_id: str, secret: str) -> bool | None:
     """Ask this site's Pangolin whether it accepts a connector's newtId +
     secret, exactly the way the connector does on connect (POST
-    /api/v1/auth/newt/get-token, getNewtToken.ts), over SSH against
-    loopback 3001. True = 200, False = 400 (no such newt / wrong secret),
-    None = couldn't tell (pangolin down, other status)."""
+    /api/v1/auth/newt/get-token, getNewtToken.ts), through Traefik on the
+    Pangolin host. True = accepted, False = rejected, None = couldn't tell
+    (pangolin down, route missing, other status)."""
     body = json.dumps({"newtId": newt_id, "secret": secret})
-    r = ctx.host.run(
-        "curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST "
-        "http://127.0.0.1:3001/api/v1/auth/newt/get-token "
-        "-H 'Content-Type: application/json' -H 'X-CSRF-Token: x-csrf-protection' "
-        f"-d {shlex.quote(body)}")
-    code = r.out.strip()
-    if code == "200":
-        return True
-    if code in ("400", "401", "403", "404"):
-        return False
-    return None
+    r = ctx.host.run(get_token_command(ctx.cfg, body))
+    return credentials_verdict(r.out)
 
 
 def discover_connectors(conn) -> list[dict]:

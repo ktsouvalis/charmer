@@ -626,7 +626,7 @@ database. It connects and finds the connector container (`fosrl/newt`, or
 `fosrl/pangolin-cli` since Pangolin 1.23), reads its `newtId`/secret from
 `docker inspect` (`NEWT_ID`/`NEWT_SECRET`, `SITE_ID`/`SITE_SECRET`, or the
 `--id`/`--secret` args), and checks them against this Pangolin the way the
-connector itself does: `POST /api/v1/auth/newt/get-token` on loopback. It
+connector itself does: `POST /api/v1/auth/newt/get-token` through Traefik on the Pangolin host. It
 proposes the old Newt tag as the pin, shows the site name and whether the
 endpoint changes, then asks y/N.
 

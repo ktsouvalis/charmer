@@ -74,7 +74,7 @@ class AdoptNewtPhase(Phase):
             "ask whether the old installation had site connectors to take over; per host: name, IP, "
             "SSH (the same questions as `charm init`), nothing taken from the database",
             "connect, find the fosrl/newt or fosrl/pangolin-cli container, and check its newtId/secret "
-            "against this Pangolin (get-token, loopback); ask before adopting each one",
+            "against this Pangolin (get-token, through Traefik on the host); ask before adopting each one",
             f"adopting: pin the credentials in state and append the agent to "
             f"{ctx.config_path or 'the config file'} (comments kept, re-validated); nothing on the "
             f"agent changes yet: `newt` then swaps the old container for charmer's {NEWT_DIR} bundle, "

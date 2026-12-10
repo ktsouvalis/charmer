@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.4] - 2026-12-10
+
+- **Fix: every pinned Newt credential looked "rejected" on Pangolin 1.28.**
+  The check posted to `get-token` on loopback 3001, Pangolin's internal API,
+  which answers 404 for that route (seen on 1.28.3); 404 counted as a
+  rejection, so `--replay newt` offered to mint a new site for every agent
+  whose credentials were in fact valid. The check now goes through Traefik on
+  the Pangolin host (`--resolve <dashboard host>:443:127.0.0.1`), the same
+  URL the connector uses. Only 400/401 mean rejected; a 404 or any other
+  status is "couldn't check" and never leads to a re-mint offer. Used by the
+  `newt` and `adopt_newt` phases.
+
 ## [0.18.3] - 2026-12-10
 
 - **Fix: a maintenance page with a larger logo failed to upload** with
