@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.18.2] - 2026-12-10
+
+- **Fix: `tls.provider: import` crashed on Ubuntu 24.04** with
+  `'Certificate' object has no attribute 'not_valid_after_utc'`. That
+  attribute exists only from cryptography 42; Ubuntu 24.04's
+  `python3-cryptography` (which the release binary uses) is 41.0.7. The
+  expiry check now falls back to the naive UTC `not_valid_after`. The
+  dependency floor is `cryptography>=41`, matching what charmer actually
+  needs.
+
 ## [0.18.1] - 2026-12-10
 
 - **Fix: preflight's `reaches <host ip>:443` check.** For an agent with

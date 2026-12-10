@@ -55,6 +55,20 @@ from .base import Phase, PhaseContext, verify_public_reachable
 from .newt_ops import redial_all
 from .restore_phase import _wait_stable
 
+
+def cert_not_after_utc(cert) -> dt.datetime:
+    """A certificate's expiry as an aware UTC datetime.
+
+    `not_valid_after_utc` exists only from cryptography 42; Ubuntu 24.04's
+    python3-cryptography is 41.0.7, where only the naive (UTC)
+    `not_valid_after` exists.
+    """
+    aware = getattr(cert, "not_valid_after_utc", None)
+    if aware is not None:
+        return aware
+    return cert.not_valid_after.replace(tzinfo=dt.timezone.utc)
+
+
 CONFIG_DIR = "/opt/pangolin/config"
 CERT_DIR = f"{CONFIG_DIR}/traefik/certs"
 FULLCHAIN = f"{CERT_DIR}/fullchain.pem"
@@ -494,7 +508,7 @@ class PangolinPhase(Phase):
         if not covered:
             raise RuntimeError("certificate SAN does not cover the configured dashboard hostname")
 
-        expiry = cert.not_valid_after_utc
+        expiry = cert_not_after_utc(cert)
         days_left = (expiry - dt.datetime.now(dt.timezone.utc)).days
         ctx.record("workstation", "certificate validity", days_left > 0,
                    f"expires {expiry.date()} ({days_left} days)", warn=(0 < days_left <= 30))
