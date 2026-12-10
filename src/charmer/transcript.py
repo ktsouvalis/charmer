@@ -17,7 +17,8 @@ Commands routinely embed the very secrets charmer generates: the Pangolin
 root API key in `curl -H 'Authorization: Bearer ...'`, the server secret /
 Postgres password / OIDC client secret in KEY=value assignments, a Newt
 secret in a JSON body (`"secret": "..."`, the get-token check), and the
-base64 blob push_file()/push_binary() pipe through `base64 -d` to write
+base64 blob push_file()/push_binary() pipe through `base64 -d` (or append in
+chunks with `printf %s`, for large files) to write
 rendered files (compose, config.yml, certs) whose CONTENT is secret-bearing
 even though the shell command itself is generic. redact() catches all four
 patterns. It does NOT catch a secret embedded in free-form prose that
@@ -45,7 +46,14 @@ _PATTERNS: list[tuple[re.Pattern, str]] = [
     # push_file()/push_binary() write rendered files via
     # `echo '<base64>' | base64 -d > path`; the encoded blob typically *is*
     # the secret (a whole config.yml/.env), so it is collapsed on sight.
-    (re.compile(r"(echo )'[A-Za-z0-9+/=]{40,}'( \| base64 -d)"),
+    # shlex.quote() leaves a plain base64 string unquoted (all its characters
+    # are shell-safe), so the quotes are optional here; and any length, since
+    # a tiny file can be all secret.
+    (re.compile(r"(echo )'?[A-Za-z0-9+/=]+'?( \| base64 -d)"),
+     r"\1'<base64 payload redacted>'\2"),
+    # ...or, for payloads over PUSH_CHUNK, in chunks: `printf %s <base64> >> tmp`.
+    # Any length: the last chunk can be short.
+    (re.compile(r"(printf %s )'?[A-Za-z0-9+/=]+'?( >> )"),
      r"\1'<base64 payload redacted>'\2"),
 ]
 

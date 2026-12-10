@@ -47,6 +47,11 @@ def render(template_name: str, **ctx) -> str:
     return _env.from_string(src).render(**ctx)
 
 
+# Largest base64 payload sent in one shell argument: well under the kernel's
+# 128 KiB MAX_ARG_STRLEN, with room for the sudo/sh -c wrapping.
+PUSH_CHUNK = 64 * 1024
+
+
 def push_file(conn: NodeConn, content: str, remote_path: str,
               mode: str = "0644", owner: str | None = None) -> bool:
     """Write `content` to `remote_path`. Returns True if the file changed.
@@ -77,13 +82,32 @@ def push_file(conn: NodeConn, content: str, remote_path: str,
 
     b64 = base64.b64encode(content.encode()).decode()
     dirpath = remote_path.rsplit("/", 1)[0]
-    cmd = (f"mkdir -p {shlex.quote(dirpath)} && "
-           f"echo {shlex.quote(b64)} | base64 -d > {shlex.quote(remote_path)} && "
-           f"chmod {mode} {shlex.quote(remote_path)}")
+    q = shlex.quote(remote_path)
+    finish = f"chmod {mode} {q}"
     if owner:
-        cmd += f" && chown {owner} {shlex.quote(remote_path)}"
-    r = conn.run(cmd, timeout=60)
+        finish += f" && chown {owner} {q}"
+    if len(b64) <= PUSH_CHUNK:
+        cmd = (f"mkdir -p {shlex.quote(dirpath)} && "
+               f"echo {shlex.quote(b64)} | base64 -d > {q} && {finish}")
+        r = conn.run(cmd, timeout=60)
+        if not r.ok:
+            raise RuntimeError(f"[{conn.name}] failed to write {remote_path}: {r.err}")
+        return True
+
+    # Large content (a maintenance page with an inlined logo): one shell
+    # argument is capped at 128 KiB (MAX_ARG_STRLEN), so append the base64 in
+    # chunks to a private temp file, then decode it into place.
+    tmp = shlex.quote(f"{remote_path}.charmer-b64")
+    r = conn.run(f"mkdir -p {shlex.quote(dirpath)} && (umask 077 && : > {tmp})")
+    if r.ok:
+        for i in range(0, len(b64), PUSH_CHUNK):
+            r = conn.run(f"printf %s {shlex.quote(b64[i:i + PUSH_CHUNK])} >> {tmp}", timeout=60)
+            if not r.ok:
+                break
+    if r.ok:
+        r = conn.run(f"base64 -d {tmp} > {q} && rm -f {tmp} && {finish}", timeout=60)
     if not r.ok:
+        conn.run(f"rm -f {tmp}")
         raise RuntimeError(f"[{conn.name}] failed to write {remote_path}: {r.err}")
     return True
 

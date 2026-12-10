@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.18.3] - 2026-12-10
+
+- **Fix: a maintenance page with a larger logo failed to upload** with
+  `/bin/bash: Argument list too long`. `push_file` sent the whole file as one
+  base64 shell argument, and one argument is capped at 128 KiB; an 85 KB PNG
+  inlined into `index.html` is over that. Payloads over 64 KiB are now
+  appended in chunks to a private temp file on the host, then decoded into
+  place. Small files still go in one command, as before.
+  The transcript redacts the chunks like the one-shot payload.
+- **Fix (security): the transcript logged every pushed file's content.**
+  `push_file` passes its base64 payload through `shlex.quote()`, which
+  leaves plain base64 unquoted; the redaction pattern required quotes, so
+  it never matched, and every rendered file (`config.yml` with the server
+  secret, the Postgres `.env`, ...) went into the transcript as decodable
+  base64. The pattern no longer needs the quotes or a minimum length (a
+  small file can be all secret), and the chunked form's pattern also
+  catches a short last chunk. **Transcripts written by
+  earlier versions may contain these secrets: delete them, or rotate the
+  secrets if a transcript has been copied anywhere.**
+
 ## [0.18.2] - 2026-12-10
 
 - **Fix: `tls.provider: import` crashed on Ubuntu 24.04** with
