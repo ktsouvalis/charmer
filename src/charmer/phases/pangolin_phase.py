@@ -79,6 +79,11 @@ MAINTENANCE_DIR = f"{CONFIG_DIR}/maintenance"
 # of the official layout (see pangolin-compose.yml.j2); nothing external
 # depends on its version the way Newt's does on Pangolin/Gerbil.
 MAINTENANCE_TAG = "1.27-alpine"
+
+
+def pangolin_image_tag(cfg) -> str:
+    """fosrl/pangolin's Postgres builds are tagged `postgresql-<version>`."""
+    return f"postgresql-{cfg.pangolin.tag}" if cfg.pangolin.database == "postgres" else cfg.pangolin.tag
 # Loopback-only (bridge-published, not network_mode: host, see the compose
 # template); arbitrary but clear of every other port this stack uses
 # (80/443 gerbil/traefik, 3000-3004 pangolin/gerbil, 5432 postgres, 51820/21820 gerbil).
@@ -152,7 +157,7 @@ class PangolinPhase(Phase):
 
     # ------------------------------------------------------------------ util
     def _image_tag(self, cfg) -> str:
-        return f"postgresql-{cfg.pangolin.tag}" if cfg.pangolin.database == "postgres" else cfg.pangolin.tag
+        return pangolin_image_tag(cfg)
 
     def _ask_server_secret(self, ctx: PhaseContext) -> str:
         """Asked once, ever, the first time `pangolin` runs for this site
@@ -326,6 +331,7 @@ class PangolinPhase(Phase):
                             base_url=cfg.base_url, dashboard_host=cfg.dashboard_host,
                             base_domain=cfg.pangolin.base_domain, server_secret=sec["server_secret"],
                             enable_integration_api=enable_api, integration_port=integration_port,
+                            tls_provider=cfg.tls.provider,
                             database=cfg.pangolin.database,
                             postgres_connection_string=postgres_conn_str,
                             smtp_enabled=cfg.smtp.enabled, smtp_host=cfg.smtp.host,

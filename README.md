@@ -41,7 +41,7 @@ doesn't bundle, modify, or redistribute any of them.
 | base | implemented, verified |
 | pangolin | implemented, verified, official Compose layout, exercised with `acme` (staging, then real Let's Encrypt production) |
 | restore | implemented, verified, both the skipped path (no dump configured) and a real destructive restore |
-| adopt_newt | implemented, unit-tested and simulated only (new in 0.11.0); runs only after a restore |
+| adopt_newt | implemented, verified (1.0.0: a hand-installed Pangolin CLI connector adopted and replaced by charmer's Newt, same site and credentials); runs only after a restore |
 | newt | implemented, verified, credentials minted automatically via the Pangolin API; agent provisioned, connected, and a private resource published through it and reached from outside |
 | handoff | implemented, verified, read-only, emits the monitor config |
 
@@ -194,6 +194,13 @@ for Gerbil), and, if `provision.refuse_existing`, refuses a host that
 already carries pangolin/gerbil/traefik/postgres containers. State-aware:
 the footprint of already-completed phases is expected on a resumed run, not
 a failure.
+
+Every pinned image tag (Pangolin, which is `postgresql-<tag>` with Postgres,
+Gerbil, Traefik, Postgres, the maintenance page's nginx, and each agent's
+Newt) is looked up on Docker Hub from the Pangolin host: a tag that doesn't
+exist fails preflight, so a typo can't stop a run halfway through a pull. If
+Docker Hub can't be asked (no curl yet, no internet, rate limit), it's a
+warning.
 
 For each Newt agent: SSH reachability, OS release (Ubuntu or Debian is
 fine; anything else is a warning, since `base` can only install Docker CE
@@ -518,14 +525,25 @@ configured, or if you decline the confirmation, the phase records "skipped"
 and the pipeline moves straight on to `newt`: it's optional by design, not
 a required step you're expected to always answer.
 
-When it runs: pangolin/gerbil/traefik stop first; the dump is uploaded and
+**Taking the dump:** `pg_dump -U <user> -d pangolin | gzip` (plain), or
+with `--clean --if-exists`; both work. A dump taken with `--clean` but
+*without* `--if-exists` is refused before anything stops: its `DROP`
+statements fail on the empty database restore loads into.
+
+When it runs: pangolin/gerbil/traefik stop first; the current database is
+saved to `/opt/pangolin/restore-backups/pangolin-<time>.sql.gz` (root-only,
+`--clean --if-exists`), then dropped and created again empty, because a
+dump can't load over the database Pangolin bootstrapped (the first
+statement, `CREATE SCHEMA drizzle`, already exists). Then the dump is uploaded and
 sha256-verified; loaded with `ON_ERROR_STOP=1` (a couple of known
 version-skew `SET` lines are stripped from the header first: a dump from a
 newer `pg_dump` can carry GUCs an older server rejects); the dump is
 **deleted from the host immediately after loading**, since it holds every
 secret Pangolin has; the stack restarts and health-gates before the phase
 is marked done. Any failure along the way leaves the stack stopped rather
-than half-up on half-data.
+than half-up on half-data; the error names the saved file and the command to
+load it back. The saved files stay until you delete them: each holds every
+secret Pangolin has.
 
 Restoring a dump taken from a *different* Pangolin deployment overwrites
 this host's `exitNodes` row (Gerbil's registered identity) with the source
@@ -627,7 +645,8 @@ database. It connects and finds the connector container (`fosrl/newt`, or
 `docker inspect` (`NEWT_ID`/`NEWT_SECRET`, `SITE_ID`/`SITE_SECRET`, or the
 `--id`/`--secret` args), and checks them against this Pangolin the way the
 connector itself does: `POST /api/v1/auth/newt/get-token` through Traefik on the Pangolin host. It
-proposes the old Newt tag as the pin, shows the site name and whether the
+proposes the old Newt tag as the pin (for a Pangolin CLI container, or a
+Newt on `latest`, the tag most configured agents pin), shows the site name and whether the
 endpoint changes, then asks y/N.
 
 Adopting pins the credentials in state (`newt_id_<name>`/`newt_secret_<name>`,
@@ -927,6 +946,9 @@ re-render can never rotate a password out from under a running stack.
   safe to commit: it's git-ignored by default anyway, except
   `config.example.yml`.
 - SSH/sudo passwords, when used, are prompted at runtime and never stored.
+  charmer first tries passwordless sudo on each host and asks for a sudo
+  password only where that fails. With no terminal to ask on, it stops with
+  a clear message instead of a traceback.
 - Pinned values are **encrypted** in the state file (since 0.17.0): scrypt
   derives a key from a passphrase, AES-256-GCM seals the whole `generated`
   map. Only the site, the phase statuses, adopted-agent metadata and the
@@ -1009,8 +1031,6 @@ reload path on Ubuntu 24.04's default socket activation.
 - `charm clean`'s Newt-side teardown removes the agent's container and
   compose bundle but does not delete its Pangolin site server-side (the
   integration API can do this; not wired up yet).
-- Encrypt secrets at rest in the state file (age/sops or an OS keyring)
-  before any production use.
 
 ## License
 

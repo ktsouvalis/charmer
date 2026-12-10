@@ -37,6 +37,24 @@ VALID_MAINTENANCE_LOGO_SUFFIXES = {".png", ".jpg", ".jpeg", ".svg"}
 # guessing intent from a stale file. Record what each bump was about there.
 CONFIG_SCHEMA_VERSION = 1
 
+# The Newt tag charmer proposes when it has nothing better to go on (charm
+# init, adopting a Pangolin CLI container or an unpinned Newt). Bump it with
+# each Newt release charmer has been run against.
+DEFAULT_NEWT_TAG = "1.22.1"
+
+
+def suggested_newt_tag(agents) -> str:
+    """The tag most of the configured agents pin (ties: the first seen), so a
+    new or adopted agent matches the fleet; DEFAULT_NEWT_TAG with no agents."""
+    counts: dict[str, int] = {}
+    for a in agents:
+        tag = getattr(a, "image_tag", None) or (a.get("image_tag") if isinstance(a, dict) else None)
+        if tag and tag != "latest":
+            counts[tag] = counts.get(tag, 0) + 1
+    if not counts:
+        return DEFAULT_NEWT_TAG
+    return max(counts, key=lambda t: counts[t])
+
 # TCP ports that must be free on the Pangolin host before provisioning
 # (SSH excluded; preflight checks that separately). 80/443 are Gerbil's own
 # public listeners (wildcard-published, Traefik riding along via

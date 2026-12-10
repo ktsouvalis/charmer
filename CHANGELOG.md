@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.0.0] - 2026-12-10
+
+First stable release. Every phase has now run against a real production
+site (ESDA, Pangolin 1.28.3, 10 agents), `adopt_newt` included: a site
+connector installed by hand from the dashboard (the Pangolin CLI container)
+was adopted and replaced by charmer's Newt with the same credentials.
+
+- **Fix: `restore` failed on any plain `pg_dump`** with `schema "drizzle"
+  already exists`. It loaded the dump over the database Pangolin had
+  already bootstrapped. It now saves that database to
+  `/opt/pangolin/restore-backups/` on the host (root-only), drops it,
+  creates it empty and loads into that. Plain dumps and `--clean
+  --if-exists` dumps both load; a `--clean` dump without `--if-exists` is
+  refused before anything stops. A failed load names the saved file and
+  the command to load it back.
+- **`adopt_newt` proposes the fleet's Newt tag.** For a Pangolin CLI
+  container (whose tag isn't a Newt version) or a Newt on `latest` it used
+  to propose 1.17.0; now it proposes the tag most configured agents pin.
+  `charm init` defaults to the previous agent's tag. The fallback default
+  is 1.22.1.
+- **Preflight checks that every pinned image tag exists** on Docker Hub
+  (Pangolin, Gerbil, Traefik, Postgres, the maintenance nginx, each agent's
+  Newt), asked from the Pangolin host. A missing tag fails; an unanswered
+  check warns.
+- **sudo passwords are asked only where needed.** Passwordless sudo is
+  tried first on each host (provision, adopt, monitor, logs); a fleet with
+  NOPASSWD asks nothing.
+- **Clearer SSH errors:** `auth: agent` with no SSH agent in the session,
+  and "No authentication methods available", now say what to fix. Running
+  without a terminal stops with a message instead of an `EOFError`
+  traceback.
+- **No more `acmeCertSync: cannot stat ... acme.json` every 5 s** with
+  `tls.provider: import` or `none`: `config.yml` sets
+  `flags.enable_acme_cert_sync: false` unless TLS is ACME. Apply on an
+  existing site with `--replay pangolin`.
+- README: the stale roadmap line about encrypting state (done in 0.17.0) is
+  gone; restore documents which dumps load.
+
 ## [0.18.4] - 2026-12-10
 
 - **Fix: every pinned Newt credential looked "rejected" on Pangolin 1.28.**

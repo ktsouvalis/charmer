@@ -51,7 +51,7 @@ def test_production_rejects_tls_none(tmp_path):
 
 def test_newt_agent_rejects_latest_tag(tmp_path):
     path = tmp_path / "config.yml"
-    path.write_text(EXAMPLE.read_text().replace('image_tag: "1.17.0"', 'image_tag: "latest"'))
+    path.write_text(EXAMPLE.read_text().replace('image_tag: "1.22.1"', 'image_tag: "latest"'))
     with pytest.raises(ConfigError, match="image_tag must be a pinned version"):
         load(path)
 

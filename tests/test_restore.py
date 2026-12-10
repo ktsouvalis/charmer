@@ -46,3 +46,22 @@ def test_exit_node_capacity_excludes_gerbils_own_block():
 def test_exit_node_capacity_edge_cases():
     assert exit_node_capacity("100.89.137.1/31") == 0
     assert exit_node_capacity("garbage") is None
+
+
+from charmer.phases.restore_phase import dump_drop_mode
+
+
+def test_plain_dump():
+    lines = ["SET statement_timeout = 0;", "CREATE SCHEMA drizzle;", "DROP TABLE x;"]
+    assert dump_drop_mode(lines) == "plain"
+
+
+def test_clean_if_exists_dump():
+    lines = [b"SET x = 1;", b"ALTER TABLE IF EXISTS ONLY public.a DROP CONSTRAINT IF EXISTS a_fk;",
+             b"DROP INDEX IF EXISTS public.i;", b"DROP SCHEMA IF EXISTS drizzle;", b"CREATE SCHEMA drizzle;"]
+    assert dump_drop_mode(lines) == "clean"
+
+
+def test_clean_without_if_exists_is_refused():
+    lines = ["ALTER TABLE ONLY public.a DROP CONSTRAINT a_fk;", "DROP TABLE public.a;", "CREATE TABLE a ();"]
+    assert dump_drop_mode(lines) == "clean-no-if-exists"

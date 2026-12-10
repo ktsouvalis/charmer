@@ -68,9 +68,10 @@ def _gather_credentials(cfg: dict) -> dict[str, tuple[str | None, str | None]]:
     getpass needs a plain stdin/stdout it won't have once the TUI screen is
     active."""
     creds: dict[str, tuple[str | None, str | None]] = {}
-    creds["pangolin-host"] = prompt_node_credentials("pangolin-host", _ssh_target(cfg["pangolin"]["ssh"]))
+    creds["pangolin-host"] = prompt_node_credentials("pangolin-host", _ssh_target(cfg["pangolin"]["ssh"]),
+                                                     cfg["pangolin"]["ip"])
     for agent in cfg.get("newt_agents", []):
-        creds[agent["name"]] = prompt_node_credentials(agent["name"], _ssh_target(agent["ssh"]))
+        creds[agent["name"]] = prompt_node_credentials(agent["name"], _ssh_target(agent["ssh"]), agent["ip"])
     return creds
 
 

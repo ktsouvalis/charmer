@@ -180,12 +180,13 @@ def collect_access_rows(cfg: dict, host: NodeConn, agent_conns: list[NodeConn], 
 
 
 def collect(cfg: dict, hours: int, level: str) -> tuple[str, list[list[str]]]:
-    host_password, host_sudo_password = prompt_node_credentials("pangolin-host", _ssh_target(cfg["pangolin"]["ssh"]))
+    host_password, host_sudo_password = prompt_node_credentials("pangolin-host", _ssh_target(cfg["pangolin"]["ssh"]),
+                                                                 cfg["pangolin"]["ip"])
     host = NodeConn("pangolin-host", cfg["pangolin"]["ip"], _ssh_target(cfg["pangolin"]["ssh"]),
                     host_password, host_sudo_password)
     agent_conns = []
     for a in cfg.get("newt_agents", []):
-        a_password, a_sudo_password = prompt_node_credentials(a["name"], _ssh_target(a["ssh"]))
+        a_password, a_sudo_password = prompt_node_credentials(a["name"], _ssh_target(a["ssh"]), a["ip"])
         agent_conns.append(NodeConn(a["name"], a["ip"], _ssh_target(a["ssh"]), a_password, a_sudo_password))
 
     jobs: list[tuple[str, object]] = []

@@ -122,7 +122,7 @@ newt_agents:
       port: 22
       become: true
       disable_password_auth: false # same opt-in as the Pangolin host's ssh: block above
-    image_tag: "1.17.0"            # pinned, never "latest" (config.py refuses it)
+    image_tag: "1.22.1"            # pinned, never "latest" (config.py refuses it)
     tun_device: /dev/net/tun
     docker_socket: false           # true only if this agent needs Docker-label-based routing
     # pangolin_via_host_ip: true   # optional, default false: inside this agent's newt

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from .config import CONFIG_SCHEMA_VERSION, VALID_SSH_AUTH, VALID_TLS_PROVIDERS
+from .config import CONFIG_SCHEMA_VERSION, DEFAULT_NEWT_TAG, VALID_SSH_AUTH, VALID_TLS_PROVIDERS
 
 # Shown in place of an empty `newt_agents: []` when the wizard is answered
 # with 0 agents, restoring, or just not ready to wire up an agent yet,
@@ -30,7 +30,7 @@ NEWT_AGENTS_EXAMPLE = """\
 #       key_file: null
 #       port: 22
 #       become: true
-#     image_tag: "1.17.0"          # pinned, never "latest" (config.py refuses it)
+#     image_tag: "1.22.1"          # pinned, never "latest" (config.py refuses it)
 #     tun_device: /dev/net/tun
 #     docker_socket: false         # true only if this agent needs Docker-label-based routing
 #     pangolin_via_host_ip: false  # true: newt reaches tls.hostname at pangolin.host.ip, not public DNS
@@ -145,7 +145,8 @@ def run_wizard(output: str | None = None) -> Path:
         name = _ask(f"  name", f"newt-{i}")
         ip = _ask("  IP")
         agent_ssh = _ask_ssh(f"  {name}")
-        image_tag = _ask("  Newt image tag (pinned, not 'latest')", "1.17.0")
+        image_tag = _ask("  Newt image tag (pinned, not 'latest')",
+                         agents[-1]["image_tag"] if agents else DEFAULT_NEWT_TAG)
         agent = {
             "name": name, "ip": ip, "ssh": agent_ssh, "image_tag": image_tag,
             "tun_device": "/dev/net/tun", "docker_socket": False,

@@ -18,7 +18,8 @@ import paramiko
 from .config import SSHTarget
 
 
-def prompt_node_credentials(host_label: str, ssh: SSHTarget) -> tuple[str | None, str | None]:
+def prompt_node_credentials(host_label: str, ssh: SSHTarget,
+                            ip: str | None = None) -> tuple[str | None, str | None]:
     """Interactively prompt for whatever SSH/sudo password a NodeConn against
     `ssh` will need, same logic as cli.py's `_build_fleet`, factored out here
     so `monitor`/`logs` (which build NodeConns outside the provisioning
@@ -27,12 +28,46 @@ def prompt_node_credentials(host_label: str, ssh: SSHTarget) -> tuple[str | None
     `sudo -n` check."""
     password = None
     if ssh.auth == "password":
-        password = getpass.getpass(f"SSH password for {ssh.user}@{host_label}: ")
-    sudo_password = None
-    if ssh.become and ssh.user != "root":
-        hint = "Enter = reuse SSH password" if password else "Enter = try passwordless sudo"
-        sudo_password = getpass.getpass(f"sudo password for {ssh.user}@{host_label} ({hint}): ") or password
-    return password, sudo_password
+        password = ask_secret(f"SSH password for {ssh.user}@{host_label}: ")
+    return password, ask_sudo_password(host_label, ip or host_label, ssh, password)
+
+
+def ask_secret(prompt: str) -> str:
+    """getpass, with a clear error instead of an EOFError traceback when
+    there's no terminal to ask on (a pipe, cron, a non-interactive ssh)."""
+    try:
+        return getpass.getpass(prompt)
+    except EOFError:
+        raise NoTerminalError(f"charmer needs a terminal to ask: {prompt.strip()}") from None
+
+
+class NoTerminalError(RuntimeError):
+    pass
+
+
+def passwordless_sudo(ip: str, ssh: SSHTarget, password: str | None = None) -> bool:
+    """True if `sudo -n true` works on the host. A host that can't be reached
+    yet returns False: the caller then asks for a password as before, and
+    the unreachable host is reported by the pre-run check."""
+    conn = NodeConn("probe", ip, ssh, password)
+    try:
+        conn.connect()
+        return conn.run("true", sudo=True).ok
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        conn.close()
+
+
+def ask_sudo_password(label: str, ip: str, ssh: SSHTarget, password: str | None) -> str | None:
+    """The sudo password for a host, asked only if it needs one: passwordless
+    sudo is tried first, so a fleet set up with NOPASSWD asks nothing."""
+    if not ssh.become or ssh.user == "root":
+        return None
+    if passwordless_sudo(ip, ssh, password):
+        return None
+    hint = "Enter = reuse SSH password" if password else "Enter = try passwordless sudo"
+    return ask_secret(f"sudo password for {ssh.user}@{label} ({hint}): ") or password
 
 
 @dataclass
@@ -77,7 +112,20 @@ class NodeConn:
             kwargs["password"] = self._password
             kwargs["allow_agent"] = False
             kwargs["look_for_keys"] = False
-        client.connect(**kwargs)
+        import os
+        if self.cfg.auth == "agent" and not os.environ.get("SSH_AUTH_SOCK"):
+            raise ConnectionError(
+                f"{self.name}: ssh auth is 'agent', but this session has no SSH agent (SSH_AUTH_SOCK is "
+                "unset). Start one and ssh-add the key, forward one (ssh -A), or set auth: key with key_file")
+        try:
+            client.connect(**kwargs)
+        except paramiko.SSHException as exc:
+            if "No authentication methods available" in str(exc):
+                raise ConnectionError(
+                    f"{self.name}: no SSH key to offer {self.cfg.user}@{self.ip} (auth: {self.cfg.auth}): "
+                    "the agent holds no keys, or key_file is missing. Check ssh-add -l, or set "
+                    "auth: key with key_file") from exc
+            raise
         self._client = client
 
     def close(self) -> None:

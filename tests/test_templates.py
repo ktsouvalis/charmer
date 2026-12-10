@@ -5,7 +5,7 @@ import yaml
 from charmer.remote import render
 
 NO_POOLS = dict(gerbil_subnet_group=None, gerbil_block_size=None,
-                org_subnet_group=None, org_utility_subnet_group=None)
+                org_subnet_group=None, org_utility_subnet_group=None, tls_provider="acme")
 
 
 def test_compose_matches_official_bridge_networking():
@@ -310,3 +310,14 @@ def test_config_renders_address_pools():
     assert doc["gerbil"]["subnet_group"] == "100.89.137.0/18"
     assert doc["gerbil"]["start_port"] == 51820
     assert doc["orgs"] == {"utility_subnet_group": "100.96.0.0/19"}
+
+
+def test_pangolin_config_acme_cert_sync_off_without_acme():
+    base = dict(NO_POOLS, base_url="https://p.example", dashboard_host="p.example",
+                base_domain="p.example", server_secret="s", enable_integration_api=False,
+                database="sqlite", postgres_connection_string="", smtp_enabled=False)
+    for provider in ("import", "none"):
+        doc = yaml.safe_load(render("pangolin-config.yml.j2", **{**base, "tls_provider": provider}))
+        assert doc["flags"]["enable_acme_cert_sync"] is False
+    doc = yaml.safe_load(render("pangolin-config.yml.j2", **base))
+    assert "enable_acme_cert_sync" not in doc["flags"]

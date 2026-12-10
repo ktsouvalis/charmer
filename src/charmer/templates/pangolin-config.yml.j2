@@ -32,6 +32,11 @@ flags:
 {% if enable_integration_api %}
   enable_integration_api: true
 {% endif %}
+{% if tls_provider != "acme" %}
+  # No Traefik acme.json without ACME: Pangolin 1.28 would warn every 5 s
+  # that it can't stat it (flag added upstream in 2026, default true).
+  enable_acme_cert_sync: false
+{% endif %}
 
 # WireGuard kernel interface (wg0) listen port, this is what Newt sends its
 # handshake to. Do NOT set this to 21820: that is Gerbil's separate hole-

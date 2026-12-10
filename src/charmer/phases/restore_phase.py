@@ -46,8 +46,10 @@ WireGuard network, and widening it isn't a restore's job.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import ipaddress
+import re
 import shlex
 import time
 from pathlib import Path
@@ -58,6 +60,33 @@ from .base import Phase, PhaseContext, verify_public_reachable
 from .newt_ops import redial_all
 
 DUMP_STAGING = "/tmp/charmer-restore.sql.gz"
+# Where restore saves the database it is about to replace (root-only, on the
+# Pangolin host, which already holds that data). One file per run.
+SAFETY_DUMP_DIR = "/opt/pangolin/restore-backups"
+
+_DROP_RE = re.compile(r"^(DROP |ALTER TABLE (ONLY )?\S+ DROP CONSTRAINT )")
+
+
+def dump_drop_mode(lines) -> str:
+    """How a plain-SQL pg_dump was taken, from its leading DROP statements:
+    "plain" (no --clean), "clean" (--clean --if-exists) or
+    "clean-no-if-exists" (--clean alone). Reads only up to the first CREATE,
+    since pg_dump writes every DROP before any CREATE.
+
+    restore loads into a freshly created, empty database, so "plain" and
+    "clean" both load; "clean-no-if-exists" can't, because its DROPs fail on
+    objects that don't exist yet and ON_ERROR_STOP stops the load."""
+    mode = "plain"
+    for line in lines:
+        if isinstance(line, bytes):
+            line = line.decode("utf-8", "replace")
+        if line.startswith("CREATE "):
+            break
+        if _DROP_RE.match(line):
+            if "IF EXISTS" not in line:
+                return "clean-no-if-exists"
+            mode = "clean"
+    return mode
 
 # Pangolin's own defaults (server/lib/readConfigFile.ts, checked in 1.23.0 and 1.27.2): the
 # utilitySubnet new orgs get, and gerbil.subnet_group, which charmer's
@@ -145,6 +174,8 @@ class RestorePhase(Phase):
         lines = [
             f"restore {dump} onto the pangolin Postgres database: REPLACES all current data",
             "stop pangolin/gerbil/traefik first (Postgres stays up so it can be loaded into)",
+            f"save the current database to {SAFETY_DUMP_DIR}/ on the host (root-only), then replace it "
+            "with an empty one, so a plain or a --clean --if-exists dump both load",
             "upload, sha256-verify, load with ON_ERROR_STOP, delete the dump from the host",
             "reconcile this host's gerbil identity (publicKey/reachableAt) back onto the restored exitNodes row",
         ]
@@ -184,6 +215,15 @@ class RestorePhase(Phase):
         local = Path(dump).expanduser()
         if not local.exists():
             raise FileNotFoundError(f"restore.postgres_dump not found: {local}")
+        try:
+            with gzip.open(local, "rb") as fh:
+                mode = dump_drop_mode(fh)
+        except (OSError, EOFError) as exc:
+            raise ValueError(f"restore.postgres_dump is not a readable .sql.gz: {exc}") from exc
+        if mode == "clean-no-if-exists":
+            raise ValueError("restore.postgres_dump was taken with pg_dump --clean but without --if-exists: "
+                             "its DROP statements fail on the empty database restore loads into. Take it "
+                             "again with `--clean --if-exists`, or with neither. Nothing was changed")
 
         conn = ctx.host
         node = conn.name
@@ -228,13 +268,47 @@ class RestorePhase(Phase):
             f"zcat {DUMP_STAGING} | sed -e '/^SET transaction_timeout/d' | "
             f"docker exec -i postgres psql -U {cfg.pangolin.postgres_user} -d pangolin -v ON_ERROR_STOP=1"
         )
+        # Load into an empty database, not over the one Pangolin bootstrapped:
+        # a plain dump re-creates objects that already exist (the first is
+        # `CREATE SCHEMA drizzle`, Pangolin's migration journal) and
+        # ON_ERROR_STOP stops at once. Save the current database first, so a
+        # failed load can be undone by hand.
+        user = cfg.pangolin.postgres_user
+        safety = f"{SAFETY_DUMP_DIR}/pangolin-{time.strftime('%Y%m%dT%H%M%S')}.sql.gz"
+        ctx.begin(node, "saving the current database", safety)
+        # sh -c may be dash (no pipefail): check pg_dump's own completion footer instead.
+        r = conn.run(f"install -d -m 700 {SAFETY_DUMP_DIR} && umask 077 && "
+                     f"docker exec postgres pg_dump -U {shlex.quote(user)} -d pangolin --clean --if-exists "
+                     f"| gzip > {safety} && zcat {safety} | tail -n 5 | "
+                     f"grep -q 'PostgreSQL database dump complete'", timeout=1800, sudo=True)
+        ctx.record(node, "current database saved", r.ok, safety if r.ok else r.err)
+        if not r.ok:
+            conn.run(f"rm -f {DUMP_STAGING} {safety}", sudo=True)
+            raise RuntimeError("could not save the current database before replacing it: nothing was "
+                               "changed, but pangolin/gerbil/traefik are stopped; --replay restore, or "
+                               "`docker compose up -d` in /opt/pangolin to go back")
+        ident = '"' + user.replace('"', '""') + '"'
+        recreate = (f"docker exec postgres psql -U {shlex.quote(user)} -d postgres -v ON_ERROR_STOP=1 "
+                    f"-c 'DROP DATABASE pangolin WITH (FORCE)' "
+                    f"-c {shlex.quote(f'CREATE DATABASE pangolin OWNER {ident}')}")
+        r = conn.run(recreate, timeout=120, sudo=True)
+        ctx.record(node, "database emptied (dropped and created again)", r.ok, r.err if not r.ok else "")
+        if not r.ok:
+            conn.run(f"rm -f {DUMP_STAGING}", sudo=True)
+            raise RuntimeError(f"could not recreate the pangolin database; the previous one is saved in "
+                               f"{safety} on the host; load it with `zcat {safety} | docker exec -i postgres "
+                               f"psql -U {user} -d pangolin` and `docker compose up -d` in /opt/pangolin")
+
         ctx.begin(node, "loading dump", "can take a while for large dumps")
         r = conn.run(load_cmd, timeout=1800, sudo=True)
         conn.run(f"rm -f {DUMP_STAGING}")  # always delete, it holds every secret pangolin has
         ctx.record(node, "dump loaded", r.ok, r.err.splitlines()[-1] if (not r.ok and r.err) else "")
         if not r.ok:
-            raise RuntimeError("psql load failed: pangolin/gerbil/traefik intentionally left stopped; "
-                               "fix the dump and --replay restore")
+            raise RuntimeError(f"psql load failed: pangolin/gerbil/traefik intentionally left stopped; "
+                               f"fix the dump and --replay restore. To go back instead, the previous "
+                               f"database is in {safety} on the host (a --clean --if-exists dump: "
+                               f"`zcat {safety} | docker exec -i postgres psql -U {user} -d pangolin`, then "
+                               f"`docker compose up -d` in /opt/pangolin)")
 
         exit_id = None
         if pre_identity and len(pre_identity) == 3:

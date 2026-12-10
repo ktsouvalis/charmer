@@ -6,12 +6,14 @@ including production, where it should refuse on existing artifacts.
 from __future__ import annotations
 
 import ipaddress
+import shlex
 
 from ..config import REQUIRED_FREE_TCP_PORTS, REQUIRED_FREE_UDP_PORTS
 from ..hostchecks import (DOCKER_DAEMON_JSON_PROBE, DOCKER_TCP_PORTS, DOCKERD_CMDLINE_PROBE,
                           SSH_SOCKET_CONFLICT_FIX, docker_tcp_findings, ssh_socket_conflict,
                           tcp_probe_verdict)
 from .base import Phase, PhaseContext
+from .pangolin_phase import MAINTENANCE_TAG, pangolin_image_tag
 
 # What each completed phase legitimately occupies, so a resumed run doesn't
 # flag its own footprint as a problem. Coarse (port number only, not bind
@@ -28,6 +30,36 @@ TUN_LXC_HINT = (
     "and `lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file` to "
     "its <id>.conf, or make the container privileged / use a VM instead"
 )
+
+def image_refs(cfg) -> list[tuple[str, str, str]]:
+    """Every (namespace, repository, tag) the pangolin and newt phases will
+    pull from Docker Hub, deduplicated, in pull order."""
+    refs = [("fosrl", "pangolin", pangolin_image_tag(cfg)),
+            ("fosrl", "gerbil", cfg.pangolin.gerbil_tag),
+            ("library", "traefik", cfg.pangolin.traefik_tag)]
+    if cfg.pangolin.database == "postgres":
+        refs.append(("library", "postgres", cfg.pangolin.postgres_tag))
+    refs.append(("library", "nginx", MAINTENANCE_TAG))
+    refs += [("fosrl", "newt", a.image_tag) for a in cfg.newt_agents]
+    seen: set = set()
+    return [r for r in refs if not (r in seen or seen.add(r))]
+
+
+def image_ref_name(ref: tuple[str, str, str]) -> str:
+    ns, repo, tag = ref
+    return f"{repo}:{tag}" if ns == "library" else f"{ns}/{repo}:{tag}"
+
+
+def tag_check_verdict(code: str) -> bool | None:
+    """Docker Hub's answer for one tag: 200 exists, 404 doesn't, anything
+    else (no internet, rate limit, curl missing) means it couldn't be told."""
+    code = (code or "").strip()
+    if code == "200":
+        return True
+    if code == "404":
+        return False
+    return None
+
 
 # Distros base's Docker CE repo setup knows (download.docker.com/linux/<ID>).
 AGENT_DISTROS = {"ubuntu", "debian"}
@@ -60,6 +92,9 @@ class PreflightPhase(Phase):
             note = "hard requirement" if cfg.tls.provider == "acme" else "warning only"
             lines.append(f"DNS: {cfg.tls.hostname} resolves to *something* ({note}); NAT/firewalling "
                          "beyond that is yours to verify by hand")
+        lines.append("every pinned image tag (Pangolin, Gerbil, Traefik, Postgres, the maintenance page, "
+                     "each agent's Newt) exists on Docker Hub, asked from the Pangolin host: a missing tag "
+                     "fails, an unanswered check is a warning")
         if cfg.newt_agents:
             lines.append(f"for each of {len(cfg.newt_agents)} Newt agent(s): SSH reachability + sudo, "
                          "OS release (warn unless Ubuntu/Debian), Docker presence, and a REAL TUN "
@@ -83,6 +118,7 @@ class PreflightPhase(Phase):
 
         host = ctx.host
         self._check_host(ctx, host, cfg, done, midlife, expected_tcp, expected_udp)
+        self._check_images(ctx, host)
 
         for agent in ctx.agents:
             self._check_agent(ctx, agent)
@@ -171,6 +207,30 @@ class PreflightPhase(Phase):
                 ctx.record(node, f"DNS {cfg.tls.hostname} resolves", False, str(exc), warn=not hard)
 
         self._check_hazards(ctx, conn)
+
+    def _check_images(self, ctx: PhaseContext, conn) -> None:
+        """Ask Docker Hub, from the Pangolin host, whether every pinned tag
+        exists, so a typo (or Pangolin's `postgresql-<version>` naming) fails
+        here instead of halfway through a pull."""
+        node = conn.name
+        missing, unknown = [], []
+        for ref in image_refs(ctx.cfg):
+            ns, repo, tag = ref
+            url = f"https://hub.docker.com/v2/namespaces/{ns}/repositories/{repo}/tags/{tag}"
+            r = conn.run(f"command -v curl >/dev/null && curl -s -o /dev/null -m 10 -w '%{{http_code}}' "
+                         f"{shlex.quote(url)}", sudo=False)
+            verdict = tag_check_verdict(r.out if r.ok else "")
+            if verdict is False:
+                missing.append(image_ref_name(ref))
+            elif verdict is None:
+                unknown.append(image_ref_name(ref))
+        if missing:
+            ctx.record(node, "image tags exist on Docker Hub", False, "not found: " + ", ".join(missing))
+        elif unknown:
+            ctx.record(node, "image tags exist on Docker Hub", False,
+                       "couldn't check (no curl, no internet or rate-limited): " + ", ".join(unknown), warn=True)
+        else:
+            ctx.record(node, "image tags exist on Docker Hub", True, f"{len(image_refs(ctx.cfg))} images")
 
     def _check_agent(self, ctx: PhaseContext, conn) -> None:
         node = conn.name

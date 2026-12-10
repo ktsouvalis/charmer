@@ -41,7 +41,7 @@ from .phases.pangolin_phase import PangolinPhase
 from .phases.base_setup import BasePhase
 from .phases.preflight import PreflightPhase
 from .phases.restore_phase import RestorePhase
-from .sshexec import Fleet, NodeConn
+from .sshexec import Fleet, NodeConn, NoTerminalError, ask_secret, ask_sudo_password
 from .state import State, passphrase_source
 from .update import check_for_update, check_update_now, self_update
 
@@ -61,21 +61,15 @@ def _build_fleet(cfg: SiteConfig, transcript) -> Fleet:
 
     password = None
     if cfg.ssh.auth == "password":
-        password = getpass.getpass(f"SSH password for {cfg.ssh.user}@{cfg.host_ip}: ")
-    sudo_password = None
-    if cfg.ssh.become and cfg.ssh.user != "root":
-        hint = "Enter = reuse SSH password" if password else "Enter = try passwordless sudo"
-        sudo_password = getpass.getpass(f"sudo password for {cfg.ssh.user}@{cfg.host_ip} ({hint}): ") or password
+        password = ask_secret(f"SSH password for {cfg.ssh.user}@{cfg.host_ip}: ")
+    sudo_password = ask_sudo_password(cfg.host_ip, cfg.host_ip, cfg.ssh, password)
     conns.append(NodeConn("pangolin-host", cfg.host_ip, cfg.ssh, password, sudo_password))
 
     for agent in cfg.newt_agents:
         a_password = None
         if agent.ssh.auth == "password":
-            a_password = getpass.getpass(f"SSH password for {agent.ssh.user}@{agent.name}: ")
-        a_sudo = None
-        if agent.ssh.become and agent.ssh.user != "root":
-            hint = "Enter = reuse SSH password" if a_password else "Enter = try passwordless sudo"
-            a_sudo = getpass.getpass(f"sudo password for {agent.ssh.user}@{agent.name} ({hint}): ") or a_password
+            a_password = ask_secret(f"SSH password for {agent.ssh.user}@{agent.name}: ")
+        a_sudo = ask_sudo_password(agent.name, agent.ip, agent.ssh, a_password)
         conns.append(NodeConn(agent.name, agent.ip, agent.ssh, a_password, a_sudo))
 
     return Fleet(conns, transcript=transcript)
@@ -512,7 +506,15 @@ def main(argv: list[str] | None = None) -> int:
                 f"{__version__} -> {latest}[/yellow] [dim](run `charm update`)[/dim]"
             )
 
-    return args.func(args)
+    try:
+        return args.func(args)
+    except NoTerminalError as exc:
+        console.print(f"[red]{exc}[/red] (run charm in an interactive terminal)")
+        return 2
+    except EOFError:
+        console.print("[red]charmer needed an answer, but there is no terminal to ask on[/red] "
+                      "(stdin is closed or not a terminal: run charm in an interactive terminal)")
+        return 2
 
 
 if __name__ == "__main__":

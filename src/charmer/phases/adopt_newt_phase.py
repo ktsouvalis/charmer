@@ -31,16 +31,13 @@ import ipaddress
 import re
 import time
 
-from ..config import ConfigError
+from ..config import ConfigError, suggested_newt_tag
 from ..init_wizard import _ask, _ask_ssh, _ask_yn
 from ..sshexec import NodeConn, prompt_node_credentials
 from .base import Phase, PhaseContext, console
 from .newt_ops import (NEWT_DIR, check_credentials, connector_units, discover_connectors,
                        extra_host_ip, image_tag, managed_newt_ids, newt_sites, unmanaged_sites,
                        write_agents_to_config)
-
-DEFAULT_NEWT_TAG = "1.17.0"
-
 
 def agent_name_for(site_name: str) -> str:
     """A config-friendly default agent name from a Pangolin site name."""
@@ -164,11 +161,15 @@ class AdoptNewtPhase(Phase):
         console.print(f"  found {found['name']} ({found['image']}, {found['state']}), site {site!r}, "
                       f"credentials accepted by this Pangolin{kind_note}{endpoint_note}{pin_note}")
 
+        # The old Newt's own tag if it pinned one; otherwise (a Pangolin CLI
+        # container, whose tag is not a Newt version, or an unpinned Newt) the
+        # tag the configured agents use.
         old_tag = image_tag(found["image"]) if found["kind"] == "newt" else None
+        fleet_tag = suggested_newt_tag(cfg.newt_agents)
         tag = _ask("  Newt image tag charmer will pin (not 'latest')",
-                   old_tag if old_tag not in (None, "latest") else DEFAULT_NEWT_TAG)
+                   old_tag if old_tag not in (None, "latest") else fleet_tag)
         while tag in ("", "latest"):
-            tag = _ask("  Newt image tag (a pinned version)", DEFAULT_NEWT_TAG)
+            tag = _ask("  Newt image tag (a pinned version)", fleet_tag)
         if not _ask_yn(f"  Adopt it as agent {name!r}? `newt` will replace {found['name']} with "
                        f"charmer's bundle, same site", default=True):
             conn.close()
