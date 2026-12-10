@@ -213,8 +213,12 @@ lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file
 
 For an agent with `pangolin_via_host_ip`, preflight also checks that
 `pangolin.host.ip` is a private address and that the agent can open TCP
-443 on it. Both are warnings only, since 443 isn't listening until the
-`pangolin` phase has run.
+443 on it. Neither ever blocks. On a new site (the `pangolin` phase
+hasn't run) nothing listens on 443 yet, so a refused connection is shown as
+info: the network is fine, Pangolin just isn't installed. On later runs
+(`--replay`, `--only preflight` on a running site) a refusal means Traefik
+isn't listening on 443, and is a warning. A timeout is always a warning: a
+firewall is dropping the traffic.
 
 added to the container's `<id>.conf` on the **hypervisor**, or make it
 privileged / use a VM instead. Charmer has no SSH path to the hypervisor

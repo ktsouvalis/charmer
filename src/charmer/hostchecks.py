@@ -154,3 +154,30 @@ def docker_tcp_findings(ss_out: str, daemon_json: str, dockerd_cmdline: str) -> 
     findings += [f"daemon.json hosts: {h}" for h in hosts if h.startswith("tcp://")]
     findings += [f"dockerd args: {h}" for h in _DOCKERD_TCP_ARG_RE.findall(dockerd_cmdline)]
     return findings
+
+
+# `timeout`'s own exit status when it had to kill the command.
+TIMEOUT_RC = 124
+
+
+def tcp_probe_verdict(rc: int, err: str, pangolin_done: bool) -> tuple[str, str]:
+    """Read `timeout 5 bash -c '</dev/tcp/HOST/443'` from an agent toward
+    the Pangolin host: (level, detail), level being "ok", "info" or "warn".
+
+    - refused, pangolin not done yet (a new site): a RST came back, so the
+      route works and nothing listens yet. That's expected: info.
+    - refused, pangolin done (--replay, --only preflight on a running
+      site): Traefik isn't listening on 443. A real problem: warn.
+    - timed out: packets are being dropped, a firewall is in the way: warn,
+      whatever the phase.
+    - anything else (No route to host, Network is unreachable): warn.
+    """
+    if rc == 0:
+        return "ok", ""
+    if rc == TIMEOUT_RC:
+        return "warn", "timed out: a firewall between this agent and the host is dropping the traffic"
+    if "connection refused" in err.lower():
+        if not pangolin_done:
+            return "info", "connection refused: network OK, Pangolin not installed yet"
+        return "warn", "connection refused: Traefik isn't listening on 443 although the pangolin phase is done"
+    return "warn", f"{err.strip() or 'no connection'}: check routing between this agent and the host"

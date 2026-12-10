@@ -5,7 +5,7 @@ import pytest
 from charmer.config import SSHTarget
 from charmer.hostchecks import (SSH_SOCKET_CONFLICT_FIX, SSHD_DROPIN_PATH, docker_tcp_findings,
                                 listener_owners, ssh_socket_conflict, sshd_effective_problems,
-                                sshd_hardening_dropin)
+                                sshd_hardening_dropin, tcp_probe_verdict)
 from charmer.phases import base_setup
 from charmer.phases.base_setup import BASE_PACKAGES, DOCKER_INSTALL
 from charmer.sshexec import Result
@@ -258,3 +258,34 @@ def test_harden_restores_socket_when_switch_fails(no_sleep):
     with pytest.raises(RuntimeError):
         base_setup.BasePhase()._harden_sshd(ctx, conn)
     assert "systemctl enable --now ssh.socket" in conn.ran
+
+
+# bash's stderr for `</dev/tcp/HOST/443` against a host with nothing listening.
+REFUSED_ERR = ("bash: connect: Connection refused\n"
+               "bash: line 1: /dev/tcp/10.0.0.5/443: Connection refused\n")
+
+
+def test_probe_connected():
+    assert tcp_probe_verdict(0, "", pangolin_done=False) == ("ok", "")
+    assert tcp_probe_verdict(0, "", pangolin_done=True) == ("ok", "")
+
+
+def test_probe_refused_on_new_site_is_info():
+    level, detail = tcp_probe_verdict(1, REFUSED_ERR, pangolin_done=False)
+    assert level == "info" and "network OK" in detail
+
+
+def test_probe_refused_on_running_site_warns():
+    level, detail = tcp_probe_verdict(1, REFUSED_ERR, pangolin_done=True)
+    assert level == "warn" and "Traefik isn't listening" in detail
+
+
+@pytest.mark.parametrize("done", [False, True])
+def test_probe_timeout_always_warns(done):
+    level, detail = tcp_probe_verdict(124, "", pangolin_done=done)
+    assert level == "warn" and "firewall" in detail
+
+
+def test_probe_no_route_warns():
+    level, detail = tcp_probe_verdict(1, "bash: connect: No route to host\n", pangolin_done=False)
+    assert level == "warn" and "No route to host" in detail

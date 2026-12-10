@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.18.1] - 2026-12-10
+
+- **Fix: preflight's `reaches <host ip>:443` check.** For an agent with
+  `pangolin_via_host_ip`, every failed connection used to be the same
+  warning. Now: on a new site (the `pangolin` phase hasn't run) a refused
+  connection is shown as info (ℹ), since the network is fine and Pangolin
+  just isn't installed. On later runs (`--replay`, `--only preflight` on a
+  running site) a refusal means Traefik isn't listening on 443: still a
+  warning. A timeout is always a warning: a firewall is in the way.
+- Preflight checks gain an info level (ℹ): passes, but worth reading.
+
 ## [0.18.0] - 2026-12-10
 
 - **`pangolin.address_pools`**: optional `gerbil_subnet_group`,

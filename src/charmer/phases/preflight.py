@@ -9,7 +9,8 @@ import ipaddress
 
 from ..config import REQUIRED_FREE_TCP_PORTS, REQUIRED_FREE_UDP_PORTS
 from ..hostchecks import (DOCKER_DAEMON_JSON_PROBE, DOCKER_TCP_PORTS, DOCKERD_CMDLINE_PROBE,
-                          SSH_SOCKET_CONFLICT_FIX, docker_tcp_findings, ssh_socket_conflict)
+                          SSH_SOCKET_CONFLICT_FIX, docker_tcp_findings, ssh_socket_conflict,
+                          tcp_probe_verdict)
 from .base import Phase, PhaseContext
 
 # What each completed phase legitimately occupies, so a resumed run doesn't
@@ -218,17 +219,20 @@ class PreflightPhase(Phase):
     def _check_host_ip_route(self, ctx: PhaseContext, conn) -> None:
         """pangolin_via_host_ip pins tls.hostname to pangolin.host.ip inside
         newt, so that address has to be the private one and reachable from
-        here. Warnings only: 443 isn't listening yet before `pangolin`."""
+        here. Never blocking: on a new site a refused 443 is shown as info
+        (network OK, nothing listening yet); a refusal once pangolin is done,
+        or any timeout, is a warning (see tcp_probe_verdict)."""
         node, host_ip = conn.name, ctx.cfg.host_ip
         private = ipaddress.ip_address(host_ip).is_private
         ctx.record(node, "pangolin.host.ip is private", private,
                    "" if private else f"{host_ip} is public: pangolin_via_host_ip would still take "
                                       "the public path", warn=not private)
         r = conn.run(f"timeout 5 bash -c '</dev/tcp/{host_ip}/443'")
-        ctx.record(node, f"reaches {host_ip}:443", r.ok,
-                   "" if r.ok else f"{r.err or 'no connection'}; expected before the pangolin phase "
-                                   "has run, otherwise newt can't reach Pangolin at this address",
-                   warn=not r.ok)
+        level, detail = tcp_probe_verdict(r.rc, r.err, ctx.state.phase_status("pangolin") == "done")
+        ok = level != "warn"
+        ctx.record(node, f"reaches {host_ip}:443", ok,
+                   detail if ok else f"{detail}; newt can't reach Pangolin at this address",
+                   warn=not ok, info=level == "info")
 
     def _check_hazards(self, ctx: PhaseContext, conn) -> None:
         """Read-only hazard checks run on every host alike (see hostchecks.py

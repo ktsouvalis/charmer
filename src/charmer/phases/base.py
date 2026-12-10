@@ -36,6 +36,7 @@ class Check:
     ok: bool
     detail: str = ""
     warn: bool = False  # ok=False + warn=True -> warning, not failure
+    info: bool = False  # ok=True + info=True -> passes, but shown as a note (ℹ)
 
 
 @dataclass
@@ -94,11 +95,15 @@ class PhaseContext:
             self._status.stop()
             self._status = None
 
-    def record(self, host: str, name: str, ok: bool, detail: str = "", warn: bool = False) -> Check:
+    def record(self, host: str, name: str, ok: bool, detail: str = "", warn: bool = False,
+               info: bool = False) -> Check:
         self.end_status()
-        c = Check(host=host, name=name, ok=ok, detail=detail, warn=warn)
+        c = Check(host=host, name=name, ok=ok, detail=detail, warn=warn, info=ok and info)
         self.checks.append(c)
-        mark = "[green]✔[/green]" if ok else ("[yellow]⚠[/yellow]" if warn else "[red]✘[/red]")
+        if ok:
+            mark = "[blue]ℹ[/blue]" if c.info else "[green]✔[/green]"
+        else:
+            mark = "[yellow]⚠[/yellow]" if warn else "[red]✘[/red]"
         console.print(f"  {mark} ({host}) {name}" + (f" - {detail}" if detail else ""), markup=True, highlight=False)
         return c
 
