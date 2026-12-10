@@ -4,6 +4,9 @@ import yaml
 
 from charmer.remote import render
 
+NO_POOLS = dict(gerbil_subnet_group=None, gerbil_block_size=None,
+                org_subnet_group=None, org_utility_subnet_group=None)
+
 
 def test_compose_matches_official_bridge_networking():
     rendered = render("pangolin-compose.yml.j2", pangolin_image_tag="postgresql-1.22.0",
@@ -113,7 +116,7 @@ def test_compose_maintenance_service_is_bridge_networked_on_loopback():
 
 
 def test_pangolin_config_gerbil_port_is_always_51820():
-    rendered = render("pangolin-config.yml.j2", base_url="https://p.example", dashboard_host="p.example",
+    rendered = render("pangolin-config.yml.j2", **NO_POOLS, base_url="https://p.example", dashboard_host="p.example",
                       base_domain="p.example", server_secret="s", enable_integration_api=False,
                       database="sqlite", postgres_connection_string="", smtp_enabled=False)
     doc = yaml.safe_load(rendered)
@@ -121,7 +124,7 @@ def test_pangolin_config_gerbil_port_is_always_51820():
 
 
 def test_pangolin_config_integration_api_flag():
-    rendered = render("pangolin-config.yml.j2", base_url="https://p.example", dashboard_host="p.example",
+    rendered = render("pangolin-config.yml.j2", **NO_POOLS, base_url="https://p.example", dashboard_host="p.example",
                       base_domain="p.example", server_secret="s", enable_integration_api=True,
                       integration_port=3003, database="sqlite", postgres_connection_string="",
                       smtp_enabled=False)
@@ -131,7 +134,7 @@ def test_pangolin_config_integration_api_flag():
 
 
 def test_pangolin_config_integration_api_custom_port():
-    rendered = render("pangolin-config.yml.j2", base_url="https://p.example", dashboard_host="p.example",
+    rendered = render("pangolin-config.yml.j2", **NO_POOLS, base_url="https://p.example", dashboard_host="p.example",
                       base_domain="p.example", server_secret="s", enable_integration_api=True,
                       integration_port=9000, database="sqlite", postgres_connection_string="",
                       smtp_enabled=False)
@@ -140,7 +143,7 @@ def test_pangolin_config_integration_api_custom_port():
 
 
 def test_pangolin_config_smtp_email_section():
-    rendered = render("pangolin-config.yml.j2", base_url="https://p.example", dashboard_host="p.example",
+    rendered = render("pangolin-config.yml.j2", **NO_POOLS, base_url="https://p.example", dashboard_host="p.example",
                       base_domain="p.example", server_secret="s", enable_integration_api=False,
                       database="sqlite", postgres_connection_string="", smtp_enabled=True,
                       smtp_host="smtp.example.org", smtp_port=587, smtp_user="no-reply@example.org",
@@ -155,7 +158,7 @@ def test_pangolin_config_smtp_email_section():
 
 
 def test_pangolin_config_omits_email_section_when_smtp_disabled():
-    rendered = render("pangolin-config.yml.j2", base_url="https://p.example", dashboard_host="p.example",
+    rendered = render("pangolin-config.yml.j2", **NO_POOLS, base_url="https://p.example", dashboard_host="p.example",
                       base_domain="p.example", server_secret="s", enable_integration_api=False,
                       database="sqlite", postgres_connection_string="", smtp_enabled=False)
     doc = yaml.safe_load(rendered)
@@ -285,3 +288,25 @@ def test_newt_compose_pins_endpoint_host_to_host_ip():
     agent.pangolin_via_host_ip = False
     doc = yaml.safe_load(NewtPhase()._render(agent, cfg, "id", "secret", skip_tls_verify=False))
     assert "extra_hosts" not in doc["services"]["newt"]
+
+
+def _app_config(**pools):
+    return yaml.safe_load(render(
+        "pangolin-config.yml.j2", base_url="https://p.example.org", dashboard_host="p.example.org",
+        base_domain="example.org", server_secret="s", enable_integration_api=False,
+        database="sqlite", smtp_enabled=False, **{**NO_POOLS, **pools}))
+
+
+def test_config_omits_address_pools_when_unset():
+    doc = _app_config()
+    assert set(doc["gerbil"]) == {"start_port", "base_endpoint"}
+    assert "orgs" not in doc
+
+
+def test_config_renders_address_pools():
+    doc = _app_config(gerbil_subnet_group="100.89.137.0/18", gerbil_block_size=20,
+                      org_subnet_group=None, org_utility_subnet_group="100.96.0.0/19")
+    assert doc["gerbil"]["block_size"] == 20
+    assert doc["gerbil"]["subnet_group"] == "100.89.137.0/18"
+    assert doc["gerbil"]["start_port"] == 51820
+    assert doc["orgs"] == {"utility_subnet_group": "100.96.0.0/19"}

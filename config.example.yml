@@ -53,6 +53,17 @@ pangolin:
   #                                  # on (127.0.0.1:<port> on the Pangolin host only --
   #                                  # never routed through Traefik, see README "Ingress"
   #                                  # and "Newt credential automation"). Default: 3003.
+  # address_pools:                  # optional: Pangolin's address pools in config.yml. Read
+  #                                  # only when Pangolin creates the exit node / the org, i.e.
+  #                                  # before the first start of a new site; changing them on a
+  #                                  # running site (or after a restore) changes nothing in the
+  #                                  # database. Unset = Pangolin's default (shown here).
+  #   gerbil_subnet_group: 100.89.137.0/18   # exit node addresses are carved from this
+  #   gerbil_block_size: 22         # each exit node's address; one /30 per site or client
+  #                                  # tunnel, never freed when a client goes offline:
+  #                                  # /22 = 255 tunnels, /21 = 511, /20 = 1023
+  #   org_subnet_group: 100.90.128.0/20      # every new org's subnet: one address per site/client
+  #   org_utility_subnet_group: 100.96.128.0/20  # every new org's private-resource alias range
 
 # TLS is the public boundary, see README "Ingress". Traefik does all TLS/ACME
 # itself, unmodified from the official layout: this section configures

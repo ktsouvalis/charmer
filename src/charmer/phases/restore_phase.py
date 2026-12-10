@@ -26,8 +26,8 @@ space") once enough resources exist. With `restore.utility_subnet_prefix`
 set, a narrower range is widened in place to the aligned supernet of that
 size, which keeps every existing alias valid, but only if the result
 overlaps neither any org's `subnet` nor Gerbil's network (config.yml's
-`gerbil.subnet_group`, Pangolin's default since charmer doesn't set it,
-plus every `exitNodes.address`). Otherwise it's left alone with a warning.
+`gerbil.subnet_group`: `pangolin.address_pools.gerbil_subnet_group`, or
+Pangolin's /18 default when unset, plus every `exitNodes.address`). Otherwise it's left alone with a warning.
 The just-loaded dump is the pre-change backup. Clients only pick up the
 wider route when they reconnect.
 
@@ -52,17 +52,18 @@ import shlex
 import time
 from pathlib import Path
 
+from ..config import PANGOLIN_POOL_DEFAULTS
 from ..remote import wait_for
 from .base import Phase, PhaseContext, verify_public_reachable
 from .newt_ops import redial_all
 
 DUMP_STAGING = "/tmp/charmer-restore.sql.gz"
 
-# Pangolin 1.22's own defaults (server/lib/readConfigFile.ts): the
+# Pangolin's own defaults (server/lib/readConfigFile.ts, checked in 1.23.0 and 1.27.2): the
 # utilitySubnet new orgs get, and gerbil.subnet_group, which charmer's
-# config.yml never overrides (see pangolin-config.yml.j2).
+# config.yml renders only when pangolin.address_pools sets it.
 PANGOLIN_DEFAULT_UTILITY_PREFIX = 20
-PANGOLIN_DEFAULT_GERBIL_SUBNET_GROUP = "100.89.137.0/20"
+PANGOLIN_DEFAULT_GERBIL_SUBNET_GROUP = PANGOLIN_POOL_DEFAULTS["gerbil_subnet_group"]  # a /18, not a /20
 PANGOLIN_DEFAULT_SITE_BLOCK_SIZE = 30
 
 
@@ -354,7 +355,7 @@ class RestorePhase(Phase):
         orgs = [line.split("|") for line in r.out.splitlines() if line.count("|") == 2]
         org_subnets = [o[1] for o in orgs if o[1]]
         g = conn.run(f"{psql} -tAc " + shlex.quote('select "address" from "exitNodes"'))
-        gerbil_nets = [PANGOLIN_DEFAULT_GERBIL_SUBNET_GROUP] + (
+        gerbil_nets = [ctx.cfg.pangolin.gerbil_subnet_group or PANGOLIN_DEFAULT_GERBIL_SUBNET_GROUP] + (
             [a for a in g.out.split() if a] if g.ok else [])
 
         for org_id, _subnet, utility in orgs:

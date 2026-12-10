@@ -43,6 +43,24 @@ flags:
 gerbil:
   start_port: 51820
   base_endpoint: "{{ dashboard_host }}"
+{% if gerbil_subnet_group %}
+  subnet_group: "{{ gerbil_subnet_group }}"
+{% endif %}
+{% if gerbil_block_size %}
+  block_size: {{ gerbil_block_size }}
+{% endif %}
+{% if org_subnet_group or org_utility_subnet_group %}
+
+# Read by Pangolin only when it creates an org; changing them later changes
+# nothing already in the database.
+orgs:
+{% if org_subnet_group %}
+  subnet_group: "{{ org_subnet_group }}"
+{% endif %}
+{% if org_utility_subnet_group %}
+  utility_subnet_group: "{{ org_utility_subnet_group }}"
+{% endif %}
+{% endif %}
 {% if database == "postgres" %}
 
 postgres:

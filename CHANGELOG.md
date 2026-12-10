@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.18.0] - 2026-12-10
+
+- **`pangolin.address_pools`**: optional `gerbil_subnet_group`,
+  `gerbil_block_size`, `org_subnet_group` and `org_utility_subnet_group`,
+  rendered into `config.yml` (`gerbil:` / `orgs:`) only when set. Pangolin
+  reads them only when it creates the exit node or the org, so they are for
+  a new site before its first start; the pangolin plan says so. Validated:
+  well-formed networks, a block size that fits its group and is wider than a
+  tunnel's /30, no overlaps (unset keys count as Pangolin's defaults). README
+  "Address pools" has the defaults and what each one limits.
+- **Fix: Gerbil's default network in restore's overlap check.** It assumed
+  `100.89.137.0/20`; Pangolin's default is `100.89.137.0/18` (checked in
+  1.23.0 and 1.27.2). The check now uses the configured
+  `gerbil_subnet_group`, or that /18.
+- No config schema change: every new key is optional.
+
 ## [0.17.0] - 2026-11-16
 
 - **The pinned values in the state file are encrypted.** A key derived from a

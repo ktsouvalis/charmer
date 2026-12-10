@@ -312,3 +312,37 @@ def test_newt_agent_pangolin_via_host_ip_needs_tls_hostname(tmp_path):
                     .replace("hostname: pangolin.example.org", "hostname: ''"))
     with pytest.raises(ConfigError, match="pangolin_via_host_ip needs tls.hostname"):
         load(path)
+
+
+def _with_pools(tmp_path, body: str) -> Path:
+    path = tmp_path / "config.yml"
+    path.write_text(EXAMPLE.read_text().replace(
+        "base_domain: example.org", "base_domain: example.org\n  address_pools:\n" + body, 1))
+    return path
+
+
+def test_address_pools_unset_by_default():
+    p = load(EXAMPLE).pangolin
+    assert (p.gerbil_subnet_group, p.gerbil_block_size, p.org_subnet_group,
+            p.org_utility_subnet_group) == (None, None, None, None)
+
+
+def test_address_pools_accepted(tmp_path):
+    p = load(_with_pools(tmp_path, "    gerbil_block_size: 20\n"
+                                   "    org_utility_subnet_group: 100.96.0.0/19\n")).pangolin
+    assert p.gerbil_block_size == 20
+    assert p.org_utility_subnet_group == "100.96.0.0/19"
+    assert p.gerbil_subnet_group is None and p.org_subnet_group is None
+
+
+@pytest.mark.parametrize("body, match", [
+    ("    gerbil_block_size: 30\n", "gerbil_block_size must be a prefix length"),
+    ("    gerbil_block_size: true\n", "gerbil_block_size must be a prefix length"),
+    ("    gerbil_block_size: 16\n", "wider than gerbil_subnet_group"),
+    ("    org_subnet_group: 100.90.128.1/20\n", "must be an IPv4 network"),
+    ("    org_subnet_group: 10.0.0.0/30\n", "from /8 to /28"),
+    ("    org_utility_subnet_group: 100.89.140.0/22\n", "overlaps"),
+])
+def test_address_pools_rejected(tmp_path, body, match):
+    with pytest.raises(ConfigError, match=match):
+        load(_with_pools(tmp_path, body))

@@ -240,6 +240,13 @@ class PangolinPhase(Phase):
         if cfg.pangolin.integration_api_enabled:
             lines.append(f"enable Pangolin's integration API (loopback-only, port "
                          f"{cfg.pangolin.integration_api_port})")
+        pools = {k: getattr(cfg.pangolin, k) for k in
+                 ("gerbil_subnet_group", "gerbil_block_size", "org_subnet_group", "org_utility_subnet_group")}
+        set_pools = ", ".join(f"{k}={v}" for k, v in pools.items() if v is not None)
+        if set_pools:
+            lines.append(f"config.yml address pools ({set_pools}): Pangolin reads them only when it creates "
+                         "the exit node / the org, so they shape a new site only; an exit node or org "
+                         "already in the database (a re-run, a restore) keeps its addresses")
         if cfg.smtp.enabled:
             note = "" if "pangolin_smtp_pass" in ctx.state.data["generated"] else ", you will be asked once (hidden input)"
             lines.append(f"config.yml email: section ({cfg.smtp.host}:{cfg.smtp.port}, user {cfg.smtp.user}): "
@@ -311,7 +318,11 @@ class PangolinPhase(Phase):
                             smtp_port=cfg.smtp.port, smtp_user=cfg.smtp.user,
                             smtp_pass=sec.get("smtp_pass", ""), smtp_no_reply=cfg.smtp.no_reply,
                             smtp_secure=cfg.smtp.secure,
-                            smtp_tls_reject_unauthorized=cfg.smtp.tls_reject_unauthorized)
+                            smtp_tls_reject_unauthorized=cfg.smtp.tls_reject_unauthorized,
+                            gerbil_subnet_group=cfg.pangolin.gerbil_subnet_group,
+                            gerbil_block_size=cfg.pangolin.gerbil_block_size,
+                            org_subnet_group=cfg.pangolin.org_subnet_group,
+                            org_utility_subnet_group=cfg.pangolin.org_utility_subnet_group)
         traefik_config = render("traefik-config.yml.j2", **tlsctx)
         dynamic_config = render("traefik-dynamic-config.yml.j2", dashboard_host=cfg.dashboard_host,
                                 maintenance_port=MAINTENANCE_PORT, **tlsctx)

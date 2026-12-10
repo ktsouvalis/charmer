@@ -51,6 +51,23 @@ REQUIRED_FREE_TCP_PORTS = [80, 443]
 REQUIRED_FREE_UDP_PORTS = [51820, 21820]
 
 
+# Pangolin's own defaults for the address pools (server/lib/readConfigFile.ts,
+# the same in 1.23.0 and 1.27.2). gerbil.block_size is the size of each exit
+# node's address (one /30 per site or client tunnel comes out of it, so a /22
+# holds 255); org subnet_group is handed whole to every new org (one address
+# per site and client); utility_subnet_group gives each org its resource
+# alias range.
+PANGOLIN_POOL_DEFAULTS = {
+    "gerbil_subnet_group": "100.89.137.0/18",
+    "gerbil_block_size": 22,
+    "org_subnet_group": "100.90.128.0/20",
+    "org_utility_subnet_group": "100.96.128.0/20",
+}
+# gerbil.site_block_size, which charmer doesn't set: a pool block must be
+# wider than one tunnel block.
+PANGOLIN_SITE_BLOCK_SIZE = 30
+
+
 class ConfigError(Exception):
     """Raised with a list of human-readable validation problems."""
 
@@ -125,6 +142,17 @@ class PangolinConfig:
     # an explicit null keeps the official layout's never-published postgres.
     # Never anything but 127.0.0.1: charmer has no knob for a wildcard publish.
     postgres_loopback_port: int | None = None
+    # Pangolin's address pools (config.yml's `gerbil.subnet_group` /
+    # `gerbil.block_size` and `orgs.subnet_group` /
+    # `orgs.utility_subnet_group`). None = not rendered, Pangolin's own
+    # default applies (see PANGOLIN_POOL_DEFAULTS). Pangolin reads them only
+    # when it creates an exit node or an org, so they matter before the
+    # first start; on a running site (or after a restore) they change
+    # nothing already in the database.
+    gerbil_subnet_group: str | None = None
+    gerbil_block_size: int | None = None
+    org_subnet_group: str | None = None
+    org_utility_subnet_group: str | None = None
 
 
 @dataclass
@@ -202,6 +230,52 @@ class SiteConfig:
 
 
 _MISSING = object()
+
+
+def _address_pools(raw: dict, problems: list[str]) -> dict:
+    """pangolin.address_pools.*: each key optional; checked alone and, with
+    Pangolin's defaults filled in for the unset ones, for overlaps."""
+    out: dict = {}
+    nets: dict[str, ipaddress.IPv4Network] = {}
+    for key in ("gerbil_subnet_group", "org_subnet_group", "org_utility_subnet_group"):
+        val = _get(raw, f"pangolin.address_pools.{key}")
+        out[key] = None
+        if val is None:
+            nets[key] = ipaddress.ip_network(PANGOLIN_POOL_DEFAULTS[key], strict=False)
+            continue
+        try:
+            net = ipaddress.ip_network(str(val), strict=True)
+        except ValueError as e:
+            problems.append(f"pangolin.address_pools.{key} must be an IPv4 network like "
+                            f"{PANGOLIN_POOL_DEFAULTS[key].replace('137', '128')}, got {val!r} ({e})")
+            continue
+        if net.version != 4 or not (8 <= net.prefixlen <= 28):
+            problems.append(f"pangolin.address_pools.{key} must be an IPv4 network from /8 to /28, got {val}")
+            continue
+        out[key] = str(net)
+        nets[key] = net
+
+    bs = _get(raw, "pangolin.address_pools.gerbil_block_size")
+    out["gerbil_block_size"] = None
+    if bs is not None:
+        if isinstance(bs, bool) or not isinstance(bs, int) or not (8 <= bs < PANGOLIN_SITE_BLOCK_SIZE):
+            problems.append("pangolin.address_pools.gerbil_block_size must be a prefix length from 8 to "
+                            f"{PANGOLIN_SITE_BLOCK_SIZE - 1} (each exit node's address; one "
+                            f"/{PANGOLIN_SITE_BLOCK_SIZE} per tunnel comes out of it), got {bs!r}")
+        else:
+            out["gerbil_block_size"] = bs
+            group = nets.get("gerbil_subnet_group")
+            if group is not None and bs < group.prefixlen:
+                problems.append(f"pangolin.address_pools.gerbil_block_size /{bs} is wider than "
+                                f"gerbil_subnet_group {group}: no exit node address fits in it")
+
+    names = list(nets)
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if nets[a].overlaps(nets[b]):
+                problems.append(f"pangolin.address_pools: {a} {nets[a]} overlaps {b} {nets[b]} "
+                                "(unset keys count as Pangolin's defaults)")
+    return out
 
 
 def _get(d: dict, path: str, default=None):
@@ -381,6 +455,8 @@ def load(path: str | Path) -> SiteConfig:
         else:
             postgres_loopback_port = postgres_loopback_port_raw
 
+    pools = _address_pools(raw, problems)
+
     pangolin = PangolinConfig(
         tag=str(_get(raw, "pangolin.tag", "1.22.0")),
         gerbil_tag=str(_get(raw, "pangolin.gerbil_tag", "1.5.0")),
@@ -392,6 +468,7 @@ def load(path: str | Path) -> SiteConfig:
         integration_api_enabled=integration_api_enabled,
         integration_api_port=integration_api_port,
         postgres_loopback_port=postgres_loopback_port,
+        **pools,
     )
 
     # --- tls ---

@@ -483,6 +483,28 @@ brought in by a restore). Those need `docker compose down && docker compose
 up -d` on their own host (or `systemctl restart` for a service install).
 With SQLite the list can't be read, so the notice is generic.
 
+#### Address pools
+
+Pangolin hands out tunnel and client addresses from pools set in
+`config.yml`, and reads them **only when it creates the exit node or the
+org**. Set them in `pangolin.address_pools` before a new site's first start;
+on a running site, or after a restore, changing them changes nothing already
+in the database (widening an existing pool is a manual DB change). Unset keys
+are not rendered, so Pangolin's own defaults apply (`readConfigFile.ts`, the
+same in 1.23.0 and 1.27.2):
+
+| Key | Pangolin key | Default | What it limits |
+|---|---|---|---|
+| `gerbil_subnet_group` | `gerbil.subnet_group` | `100.89.137.0/18` | where exit node addresses come from |
+| `gerbil_block_size` | `gerbil.block_size` | `22` | each exit node's address. Every site and every client that registers takes one `/30` from it, and offline clients keep theirs: /22 = 255 tunnels, /21 = 511, /20 = 1023. Usually the first limit a site hits |
+| `org_subnet_group` | `orgs.subnet_group` | `100.90.128.0/20` | each new org's subnet (the whole range; one address per site and client) |
+| `org_utility_subnet_group` | `orgs.utility_subnet_group` | `100.96.128.0/20` | each new org's private-resource alias range (one address per alias) |
+
+`config.py` refuses malformed networks, a `gerbil_block_size` outside /8–/29
+or wider than its group, and pools that overlap (unset keys count as their
+defaults). Keep all of them clear of any range used on the networks your
+Newt agents route to.
+
 ### restore *(optional)*
 
 Runs **before** `newt` on purpose: see below. Set `restore.postgres_dump`
