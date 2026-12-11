@@ -15,7 +15,9 @@ Adopting pins the credentials in state (newt_id_<name>/newt_secret_<name>,
 exactly what `newt` would have minted) and appends the agent to the config
 file (the config stays the record; comments are kept, the result is
 re-validated and rolled back if it doesn't load). It also adds the host to
-this run's fleet. Nothing on the agent changes here: `newt`, next, replaces
+this run's fleet, and marks `newt` and `handoff` pending (only on a real
+adoption), so a `--only adopt_newt` run is finished by the next plain
+`charm provision`. Nothing on the agent changes here: `newt`, next, replaces
 the old container with charmer's bundle under the same credentials, so the
 site, its resources and its targets stay as they are. No re-mint.
 
@@ -38,6 +40,29 @@ from .base import Phase, PhaseContext, console
 from .newt_ops import (NEWT_DIR, check_credentials, connector_units, discover_connectors,
                        extra_host_ip, image_tag, managed_newt_ids, newt_sites, unmanaged_sites,
                        write_agents_to_config)
+
+FOLLOWUP_PHASES = ("newt", "handoff")
+
+
+def mark_followups(ctx: PhaseContext) -> None:
+    """After an adoption: `newt` must swap the old connector for charmer's
+    bundle (until then charmer holds credentials for an agent it hasn't
+    taken over) and `handoff` must re-emit the monitor config with the new
+    agent. Marking them pending makes the next plain provision run do both,
+    in pipeline order; re-running `newt` leaves unchanged agents alone."""
+    for name in FOLLOWUP_PHASES:
+        ctx.state.mark_phase(name, "pending")
+
+
+def followup_note(ctx: PhaseContext, adopted: list[str]) -> str:
+    """What the operator has to do after an adoption: nothing if this run
+    still goes through newt and handoff, otherwise a plain provision run."""
+    marked = " and ".join(FOLLOWUP_PHASES)
+    head = f"adopted {', '.join(adopted)}: {marked} marked pending"
+    if all(n in ctx.run_phase_names for n in FOLLOWUP_PHASES):
+        return f"{head}; they run next in this provision run"
+    return f"{head}; run `charm provision {ctx.config_path or '<config>'}` to finish"
+
 
 def agent_name_for(site_name: str) -> str:
     """A config-friendly default agent name from a Pangolin site name."""
@@ -98,6 +123,7 @@ class AdoptNewtPhase(Phase):
                           + ". Their connectors need a manual restart whenever gerbil restarts; "
                           "`charm provision <config> --only adopt_newt` asks again.[/yellow]")
         if self._adopted:
+            console.print(f"[bold]{followup_note(ctx, self._adopted)}[/bold]")
             console.print(f"[dim]{', '.join(self._adopted)} skipped preflight/base: run "
                           "`charm provision <config> --replay preflight base` to check and harden "
                           "them like the other hosts.[/dim]")
@@ -194,7 +220,7 @@ class AdoptNewtPhase(Phase):
             "working_dir": found["working_dir"], "image": found["image"],
             "site": site, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         }
-        ctx.state.save()
+        mark_followups(ctx)  # saves state, with the pin above
         cfg.newt_agents.append(next(a for a in new_cfg.newt_agents if a.name == name))
         ctx.fleet.conns.append(conn)
         self._adopted.append(name)

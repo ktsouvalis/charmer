@@ -52,6 +52,10 @@ class PhaseContext:
     restore_ran: bool = False
     # The config file this run loaded; adopt_newt appends adopted agents to it.
     config_path: Path | None = None
+    # Names of the phases this run_phases() call was given, in order (after
+    # --only filtering): lets a phase tell whether a later one is still ahead
+    # in this run.
+    run_phase_names: tuple[str, ...] = ()
     _status: object = field(default=None, repr=False)
     _status_text: str = field(default="", repr=False)
 
@@ -173,6 +177,7 @@ def _confirm(cfg: SiteConfig, phase: Phase, ctx: PhaseContext) -> bool:
 
 
 def run_phases(phases: list[Phase], ctx: PhaseContext, replay: bool = False) -> bool:
+    ctx.run_phase_names = tuple(p.name for p in phases)
     for phase in phases:
         if not phase.enabled(ctx):
             continue

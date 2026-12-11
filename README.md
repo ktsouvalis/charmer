@@ -667,7 +667,15 @@ Reported and skipped: a connector charmer can't read credentials from (a
 systemd service install, or a Newt reading a `CONFIG_FILE`), credentials
 this Pangolin rejects, and credentials that already belong to a configured
 agent. Adopted hosts skipped `preflight`/`base`, so run `--replay preflight
-base` afterwards. `--only adopt_newt` asks again at any time. Verify: every
+base` afterwards. An actual adoption (not a declined or empty one) marks
+`newt` and `handoff` pending: in a full run they come next anyway; after
+`--only adopt_newt` the phase says so, and the next plain `charm provision`
+swaps the old connector for charmer's bundle and re-emits
+`config.<site>.monitor.yml` with the adopted agents. Otherwise charmer
+would hold credentials for an agent whose host still runs the old
+connector. Re-running `newt` leaves the other agents alone: their compose
+file is checksummed and `docker compose up -d` runs only on a change or a
+stopped container, never a `down`. `--only adopt_newt` asks again at any time. Verify: every
 adopted pair is still accepted by Pangolin.
 
 ### newt

@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.1] - 2026-12-11
+
+- **An adoption marks `newt` and `handoff` pending.** After `--only
+  adopt_newt` on a site where both had already run, the adopted agent was
+  left half-taken-over: its credentials pinned in state, its host still
+  running the old connector, and `config.<site>.monitor.yml` still listing
+  the old fleet, until a manual `--replay newt handoff`. Now an actual
+  adoption marks both pending and the phase ends with what to run (nothing
+  extra in a full run, where they come next; otherwise a plain `charm
+  provision`). A declined or empty adoption marks nothing. Re-running
+  `newt` doesn't touch unchanged agents (checksummed compose file, no
+  `down`).
+
 ## [1.0.0] - 2026-12-10
 
 First stable release. Every phase has now run against a real production
